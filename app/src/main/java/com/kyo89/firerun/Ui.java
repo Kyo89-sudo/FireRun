@@ -13,7 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.TextView;
 
-/** Colori e mattoncini grafici condivisi (stile vetro "Sequoia"). */
+/** Colori e mattoncini grafici condivisi (stile vetro "Liquid Glass" di tvOS 26). */
 final class Ui {
     private Ui() {}
 
@@ -42,11 +42,21 @@ final class Ui {
         return g;
     }
 
-    /** Pannello in vetro scuro (menu e finestre). Fire OS non sfoca, quindi è più opaco. */
-    static GradientDrawable sheet(Context c, float radiusDp) {
-        GradientDrawable g = round(c, radiusDp, 0xEB20232A);
-        g.setStroke(Math.max(1, dp(c, 1)), 0x29FFFFFF);
-        return g;
+    /** Pannello in vetro scuro (menu e finestre). Fire OS non sfoca, quindi è più coprente. */
+    static Drawable sheet(Context c, float radiusDp) {
+        return Gfx.dark(dp(c, radiusDp), Math.max(1, dp(c, 1)));
+    }
+
+    /** Vetro chiaro (dock, capsule, gruppi di opzioni). */
+    static Drawable glass(Context c, float radiusDp) {
+        return Gfx.light(dp(c, radiusDp), Math.max(1, dp(c, 1)));
+    }
+
+    /** Colori di testo che diventano scuri quando la riga (bianca) è selezionata. */
+    static ColorStateList onWhite(int normal) {
+        return new ColorStateList(
+                new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}},
+                new int[]{INK, INK, normal});
     }
 
     /** Bordo bianco di selezione. */
@@ -121,10 +131,9 @@ final class Ui {
         return t;
     }
 
-    /** Riga selezionabile dentro menu e finestre. */
-    static StateListDrawable rowBackground(Context c, int focusedFill, boolean withRing) {
-        GradientDrawable f = round(c, 10, focusedFill);
-        if (withRing) f.setStroke(dp(c, 2), WHITE);
+    /** Riga selezionabile dentro menu e finestre: selezionata diventa bianca, come su tvOS. */
+    static StateListDrawable rowBackground(Context c) {
+        GradientDrawable f = round(c, 12, WHITE);
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_focused}, f);
         bg.addState(new int[]{android.R.attr.state_pressed}, f);

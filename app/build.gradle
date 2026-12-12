@@ -9,7 +9,7 @@ def githubRepo = System.getenv('GITHUB_REPOSITORY') ?: 'Kyo89-sudo/FireRun'
 
 android {
     namespace 'com.kyo89.firerun'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
         applicationId 'com.kyo89.firerun'
