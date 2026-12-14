@@ -17,7 +17,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Menu contestuali e finestre in vetro scuro, in stile tvOS 26. */
+/** Menu contestuali e finestre in vetro, in stile macOS. */
 final class GlassMenu {
     private GlassMenu() {}
 
@@ -73,8 +73,8 @@ final class GlassMenu {
     static Dialog show(Activity a, Drawable icon, int iconBg, String title, String subtitle, List<Item> items) {
         LinearLayout panel = new LinearLayout(a);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Ui.sheet(a, 26));
-        int p = Ui.dp(a, 8);
+        panel.setBackground(Ui.sheet(a, 20));
+        int p = Ui.dp(a, 6);
         panel.setPadding(p, p, p, p);
 
         LinearLayout head = new LinearLayout(a);
@@ -82,7 +82,7 @@ final class GlassMenu {
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(Ui.dp(a, 8), Ui.dp(a, 8), Ui.dp(a, 8), Ui.dp(a, 10));
         FrameLayout box = new FrameLayout(a);
-        box.setBackground(Ui.round(a, 12, iconBg));
+        box.setBackground(Ui.round(a, 10, iconBg));
         if (icon != null) {
             ImageView iv = new ImageView(a);
             iv.setImageDrawable(icon);
@@ -125,8 +125,8 @@ final class GlassMenu {
     static Dialog message(Activity a, String title, String body) {
         LinearLayout panel = new LinearLayout(a);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Ui.sheet(a, 26));
-        int p = Ui.dp(a, 22);
+        panel.setBackground(Ui.sheet(a, 20));
+        int p = Ui.dp(a, 20);
         panel.setPadding(p, p, p, Ui.dp(a, 16));
         panel.addView(Ui.text(a, title, 18, true, Ui.WHITE));
         ScrollView sv = new ScrollView(a);
@@ -157,10 +157,10 @@ final class GlassMenu {
         row.setMinHeight(Ui.dp(c, 34));
         row.setFocusable(true);
         row.setClickable(true);
-        row.setBackground(Ui.rowBackground(c));
+        row.setBackground(Ui.rowBackground(c, Ui.ACCENT, false));
         row.setTextColor(new ColorStateList(
                 new int[][]{{android.R.attr.state_focused}, {}},
-                new int[]{danger ? 0xFFC62828 : Ui.INK, danger ? Ui.DANGER : Ui.WHITE}));
+                new int[]{Ui.WHITE, danger ? Ui.DANGER : Ui.WHITE}));
         return row;
     }
 
@@ -175,7 +175,7 @@ final class GlassMenu {
         row.setCompoundDrawablePadding(Ui.dp(c, 11));
         row.setCompoundDrawableTintList(new ColorStateList(
                 new int[][]{{android.R.attr.state_focused}, {}},
-                new int[]{danger ? 0xFFC62828 : Ui.INK, danger ? Ui.DANGER : 0xD9FFFFFF}));
+                new int[]{Ui.WHITE, danger ? Ui.DANGER : 0xD9FFFFFF}));
     }
 
     static View divider(Context c) {
