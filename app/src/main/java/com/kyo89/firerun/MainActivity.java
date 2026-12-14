@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private static final long REPROMPT_MS = 24L * 60 * 60 * 1000;      // se annulli, riprova dopo 24 h
     private static final int DEFAULT_FAVS = 5;
     private static final int COLUMNS = 5;
+    private static final float TILE_R = 14; // dp: angoli appena più morbidi
     private static final float FOCUS_SCALE = 1.12f;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -434,6 +435,7 @@ public class MainActivity extends Activity {
         heroOver = Ui.text(this, "", 11, true, 0xB8FFFFFF);
         heroOver.setLetterSpacing(0.16f);
         heroTitle = Ui.oneLine(Ui.text(this, "FireRun", 46, true, Ui.WHITE));
+        heroTitle.setShadowLayer(dp(10), 0, dp(2), 0x4D000000); // più leggibile sugli sfondi chiari
         heroTitle.setLetterSpacing(-0.03f);
         heroTitle.setPadding(0, dp(6), 0, dp(6));
         heroMeta = Ui.oneLine(Ui.text(this, "Caricamento app…", 14, false, 0xC7FFFFFF));
@@ -572,7 +574,7 @@ public class MainActivity extends Activity {
         cell.setClipChildren(false);
 
         FrameLayout tile = new FrameLayout(this);
-        tile.setBackground(Ui.round(this, 12, Ui.hue(app.pkg)));
+        tile.setBackground(Ui.round(this, TILE_R, Ui.hue(app.pkg)));
         tile.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
         tile.setClipToOutline(true);
         tile.setElevation(dp(2));
@@ -595,7 +597,7 @@ public class MainActivity extends Activity {
             hsv[2] = v * 0.42f;
             int bottom = Color.HSVToColor(hsv);
             GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, bottom});
-            bg.setCornerRadius(dp(12));
+            bg.setCornerRadius(dp(TILE_R));
             tile.setBackground(bg);
             GradientDrawable gloss = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{0x33FFFFFF, 0x00FFFFFF, 0x00FFFFFF});
@@ -646,7 +648,7 @@ public class MainActivity extends Activity {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
-        GradientDrawable bg = Ui.round(this, 12, 0x0FFFFFFF);
+        GradientDrawable bg = Ui.round(this, TILE_R, 0x0FFFFFFF);
         bg.setStroke(dp(2), 0x73FFFFFF, dp(7), dp(5));
         tile.setBackground(bg);
         ImageView plus = new ImageView(this);
@@ -693,9 +695,10 @@ public class MainActivity extends Activity {
         final Drawable sheen = sheen();
         tile.setOnFocusChangeListener((v, has) -> {
             float s = has ? FOCUS_SCALE : 1f;
-            v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(16) : 0).setDuration(160).start();
+            // withLayer: durante l'ingrandimento il riquadro è un'unica texture, più leggera da animare.
+            v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(16) : 0).setDuration(140).withLayer().start();
             v.setForeground(has ? sheen : null);
-            label.animate().alpha(has ? 1f : 0f).setDuration(160).start();
+            label.animate().alpha(has ? 1f : 0f).setDuration(140).start();
             if (!has) return;
             focusTag = tag;
             if (app != null) showHero(app, section);
@@ -707,9 +710,9 @@ public class MainActivity extends Activity {
     /** Riflesso chiaro in alto + bordo sottile: l'effetto "vetro" dei riquadri selezionati. */
     private Drawable sheen() {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x40FFFFFF, 0x0DFFFFFF, 0x00FFFFFF});
-        g.setCornerRadius(dp(12));
-        g.setStroke(Math.max(1, dp(1)), 0x66FFFFFF);
+                new int[]{0x4DFFFFFF, 0x0DFFFFFF, 0x00FFFFFF});
+        g.setCornerRadius(dp(TILE_R));
+        g.setStroke(Math.max(1, dp(1.5f)), 0x99FFFFFF);
         return g;
     }
 
@@ -745,38 +748,14 @@ public class MainActivity extends Activity {
         shelf.setAppColor(appColor(app));
     }
 
-    /** Colore medio del banner (o dell'icona) per tingere il Top Shelf, come fa Apple TV. */
+    /**
+     * Colore medio del banner (o dell'icona) per tingere il Top Shelf, come fa Apple TV.
+     * Di norma è già pronto (lo calcola AppRepository fuori dal thread UI).
+     */
     private int appColor(AppEntry a) {
         if (a.hasColor()) return a.color();
-        int color = Ui.hue(a.pkg);
-        Drawable d = copy(a.banner != null ? a.banner : a.icon(getPackageManager()));
-        if (d != null) {
-            try {
-                Bitmap b = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
-                d.setBounds(0, 0, 16, 9);
-                d.draw(new Canvas(b));
-                long r = 0, g = 0, bl = 0, n = 0;
-                for (int y = 0; y < 9; y++) {
-                    for (int x = 0; x < 16; x++) {
-                        int c = b.getPixel(x, y);
-                        if (Color.alpha(c) < 128) continue;
-                        r += Color.red(c);
-                        g += Color.green(c);
-                        bl += Color.blue(c);
-                        n++;
-                    }
-                }
-                b.recycle();
-                if (n > 0) {
-                    float[] hsv = new float[3];
-                    Color.RGBToHSV((int) (r / n), (int) (g / n), (int) (bl / n), hsv);
-                    hsv[1] = Math.max(hsv[1], 0.45f);                   // un po' di colore anche dai banner grigi
-                    hsv[2] = Math.min(Math.max(hsv[2], 0.35f), 0.62f);  // né nero né abbagliante
-                    color = Color.HSVToColor(hsv);
-                }
-            } catch (RuntimeException ignored) {
-            }
-        }
+        int color = Ui.averageColor(copy(a.banner != null ? a.banner : a.icon(getPackageManager())),
+                Ui.hue(a.pkg));
         a.setColor(color);
         return color;
     }

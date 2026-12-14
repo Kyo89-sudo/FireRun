@@ -78,7 +78,13 @@ final class AppRepository {
             }
 
             AppEntry e = new AppEntry(ri, label, leanback, banner, stamp);
-            if (banner == null) e.icon(pm); // la griglia la mostra subito: meglio leggerla qui, fuori dal thread UI
+            Drawable icon = banner == null ? e.icon(pm) : null; // la griglia la mostra subito: meglio leggerla qui
+            // Anche il colore del Top Shelf si calcola qui, fuori dal thread UI: prima lo faceva
+            // il primo focus su ogni riquadro, con un piccolo scatto spostandosi nella griglia.
+            // Si disegna una copia, così i limiti del drawable originale restano intatti.
+            Drawable src = banner != null ? banner : icon;
+            Drawable.ConstantState cs = src != null ? src.getConstantState() : null;
+            if (cs != null) e.setColor(Ui.averageColor(cs.newDrawable(), Ui.hue(ai.packageName)));
             out.put(ai.packageName, e);
         }
     }

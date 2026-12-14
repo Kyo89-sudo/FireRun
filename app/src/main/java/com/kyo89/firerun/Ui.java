@@ -132,6 +132,39 @@ final class Ui {
         return bg;
     }
 
+    /**
+     * Colore medio (pixel non trasparenti) di un banner o di un'icona, reso "vivace ma
+     * non abbagliante" per il Top Shelf; fallback se il disegno non riesce.
+     */
+    static int averageColor(android.graphics.drawable.Drawable d, int fallback) {
+        if (d == null) return fallback;
+        try {
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(16, 9,
+                    android.graphics.Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, 16, 9);
+            d.draw(new android.graphics.Canvas(b));
+            int[] px = new int[16 * 9];
+            b.getPixels(px, 0, 16, 0, 0, 16, 9);
+            b.recycle();
+            long r = 0, g = 0, bl = 0, n = 0;
+            for (int c : px) {
+                if (Color.alpha(c) < 128) continue;
+                r += Color.red(c);
+                g += Color.green(c);
+                bl += Color.blue(c);
+                n++;
+            }
+            if (n == 0) return fallback;
+            float[] hsv = new float[3];
+            Color.RGBToHSV((int) (r / n), (int) (g / n), (int) (bl / n), hsv);
+            hsv[1] = Math.max(hsv[1], 0.45f);                   // un po' di colore anche dai banner grigi
+            hsv[2] = Math.min(Math.max(hsv[2], 0.35f), 0.62f);  // né nero né abbagliante
+            return Color.HSVToColor(hsv);
+        } catch (OutOfMemoryError | RuntimeException e) {
+            return fallback;
+        }
+    }
+
     static void focusScale(View v, boolean has, float scale) {
         float s = has ? scale : 1f;
         v.animate().scaleX(s).scaleY(s).setDuration(140).start();
