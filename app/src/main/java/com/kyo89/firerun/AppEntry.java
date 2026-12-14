@@ -4,16 +4,12 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 
 /**
  * Un'app installata mostrata nel launcher.
- *
- * Il riquadro ({@link #art}) è già pronto alla misura della griglia: banner TV oppure,
- * per le app senza banner, l'icona su uno sfondo sfumato. Viene salvato su disco
- * (vedi {@link TileCache}) e al riavvio di FireRun si rilegge da lì invece di aprire
- * le risorse di ogni app: home visibile molto prima.
+ * Le voci restano in cache tra una ricarica e l'altra (vedi AppRepository): banner e
+ * colore si calcolano una volta sola, l'icona solo quando serve davvero.
  */
 final class AppEntry {
     final String key;          // "pacchetto/attività"
@@ -21,35 +17,28 @@ final class AppEntry {
     final String label;
     final ComponentName component;
     final boolean leanback;    // ha un ingresso pensato per la TV
-    final boolean hasBanner;   // il riquadro è il banner TV dell'app
+    final Drawable banner;     // immagine 16:9, può essere null
     final String stamp;        // cambia quando l'app viene aggiornata
-    final int color;           // colore medio del riquadro (Top Shelf, menu)
-    final Bitmap seed;         // 48×27 già sfocata: base del Top Shelf (pochi kB)
     private final ResolveInfo info;
-
-    /** Riquadro alla misura della griglia. Può tornare null se Android chiede memoria. */
-    volatile Bitmap art;
 
     // Usati solo dal thread UI dopo la creazione.
     private Drawable icon;
     private boolean iconLoaded;
+    private int color;
+    private boolean colorDone;
 
-    AppEntry(ResolveInfo info, String label, boolean leanback, boolean hasBanner, String stamp,
-             int color, Bitmap seed, Bitmap art) {
+    AppEntry(ResolveInfo info, String label, boolean leanback, Drawable banner, String stamp) {
         this.info = info;
         this.component = new ComponentName(info.activityInfo.packageName, info.activityInfo.name);
         this.pkg = component.getPackageName();
         this.key = component.flattenToShortString();
         this.label = label;
         this.leanback = leanback;
-        this.hasBanner = hasBanner;
+        this.banner = banner;
         this.stamp = stamp;
-        this.color = color;
-        this.seed = seed;
-        this.art = art;
     }
 
-    /** Icona caricata alla prima richiesta (menu, Cerca, Aggiungi): la griglia non la usa. */
+    /** Icona caricata alla prima richiesta: le app con banner spesso non la mostrano mai. */
     Drawable icon(PackageManager pm) {
         if (!iconLoaded) {
             iconLoaded = true;
@@ -61,16 +50,25 @@ final class AppEntry {
         return icon;
     }
 
-    /** Libera l'icona (serve solo a menu e finestre): si ricarica quando serve. */
-    void dropExtras() {
-        icon = null;
-        iconLoaded = false;
+    /** Libera l'icona se non serve alla griglia (che usa il banner). */
+    void dropIconIfBanner() {
+        if (banner != null) {
+            icon = null;
+            iconLoaded = false;
+        }
     }
 
-    /** Libera tutto ciò che è in memoria: il riquadro si rilegge dal disco. */
-    void dropAll() {
-        dropExtras();
-        art = null;
+    boolean hasColor() {
+        return colorDone;
+    }
+
+    int color() {
+        return color;
+    }
+
+    void setColor(int c) {
+        color = c;
+        colorDone = true;
     }
 
     Intent launchIntent() {

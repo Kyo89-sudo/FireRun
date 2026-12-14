@@ -65,6 +65,7 @@ public class HomeRedirectService extends AccessibilityService {
     private final Runnable launch = () -> home(this, 0);
     private final Runnable retry = this::retryHome;
     private View cover;
+    private ViewTreeObserver.OnPreDrawListener pendingDraw;
     private boolean onAmazonHome;
     private boolean retryPending;
     private long lastLaunch;
@@ -313,15 +314,20 @@ public class HomeRedirectService extends AccessibilityService {
             return;
         }
         final View v = cover;
-        v.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+        // Un solo ascoltatore alla volta: se il velo non veniva disegnato (schermo spento),
+        // a ogni nuovo tentativo se ne aggiungeva un altro e restavano tutti appesi.
+        if (pendingDraw != null) v.getViewTreeObserver().removeOnPreDrawListener(pendingDraw);
+        pendingDraw = new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
                 v.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (pendingDraw == this) pendingDraw = null;
                 handler.removeCallbacks(launch);
                 home(HomeRedirectService.this, SHOWN_DELAY_MS);
                 return true;
             }
-        });
+        };
+        v.getViewTreeObserver().addOnPreDrawListener(pendingDraw);
         handler.postDelayed(launch, LAUNCH_FALLBACK_MS);
     }
 

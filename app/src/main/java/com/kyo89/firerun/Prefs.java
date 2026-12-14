@@ -47,6 +47,15 @@ final class Prefs {
         return sp.getLong(LAUNCH + key, 0L);
     }
 
+    /** App per cui è salvata una data di apertura. */
+    Set<String> launchKeys() {
+        Set<String> out = new HashSet<>();
+        for (String k : sp.getAll().keySet()) {
+            if (k.startsWith(LAUNCH)) out.add(k.substring(LAUNCH.length()));
+        }
+        return out;
+    }
+
     /** Toglie le date delle app non più installate (prima restavano per sempre). */
     void pruneLaunches(Collection<String> installedKeys) {
         SharedPreferences.Editor e = null;

@@ -54,10 +54,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Home di FireRun in stile tvOS 26 "Liquid Glass": il "Top Shelf" a tutto schermo con
- * l'immagine sfocata dell'app selezionata e il suo nome in grande, i preferiti in un
- * dock di vetro, sotto Tutte le app. In alto a destra il centro di controllo a capsula.
- * Nessuna pubblicità.
+ * Home di FireRun in stile Apple TV: in alto il "Top Shelf" dell'app selezionata
+ * (nome grande, sfondo del suo colore), sotto la griglia a 5 colonne con prima i
+ * preferiti (e il riquadro Aggiungi), poi Tutte le app. Nessuna pubblicità.
  */
 public class MainActivity extends Activity {
 
@@ -67,8 +66,8 @@ public class MainActivity extends Activity {
     private static final long REPROMPT_MS = 24L * 60 * 60 * 1000;      // se annulli, riprova dopo 24 h
     private static final int DEFAULT_FAVS = 5;
     private static final int COLUMNS = 5;
-    private static final float FOCUS_SCALE = 1.10f;
-    private static final float TILE_RADIUS = 14;   // dp, angoli più morbidi come tvOS 26
+    private static final float TILE_R = 14; // dp: angoli appena più morbidi
+    private static final float FOCUS_SCALE = 1.12f;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();   // lettura app
@@ -84,7 +83,7 @@ public class MainActivity extends Activity {
     private ScrollView scroll;
     private LinearLayout col;
     private GridLayout favGrid, allGrid;
-    private TextView allHeader, allCount, heroOver, heroTitle, heroMeta, clock, dateView;
+    private TextView allHeader, heroOver, heroTitle, heroMeta, clock, dateView;
     private TextView updatePill;
     private View firstFavView, firstAllView;
 
@@ -102,6 +101,11 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
+            // Durante l'aggiornamento di un'app Android manda prima «rimossa» e poi «aggiunta».
+            // Ricaricare in mezzo faceva sparire l'app per un attimo, e con lei il suo posto
+            // nei preferiti, che veniva perso per sempre. Si aspetta l'evento finale.
+            if (Intent.ACTION_PACKAGE_REMOVED.equals(i.getAction())
+                    && i.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return;
             if (started) reload();
             else packagesDirty = true;
         }
@@ -178,32 +182,13 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(tick);
     }
 
-    /**
-     * Android chiede memoria mentre FireRun è dietro a un'app.
-     * Lieve: via icone e sfondo non usati. Forte (FireRun sta per essere chiuso): via anche
-     * griglia, riquadri e sfocature. Più FireRun è leggero, meno è probabile che Fire OS lo
-     * chiuda; al ritorno la griglia si ricompone in un attimo dai riquadri salvati su disco.
-     */
+    /** Android chiede memoria: con FireRun dietro a un'app si liberano icone e sfondo non usati. */
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level < TRIM_MEMORY_UI_HIDDEN) return;
-        for (AppEntry a : apps) a.dropExtras();
+        for (AppEntry a : apps) a.dropIconIfBanner();
         if (prefs.theme() != ShelfView.THEME_IMAGE) releaseWallpaper();
-        if (level < TRIM_MEMORY_MODERATE || started) return;
-        favGrid.removeAllViews();
-        allGrid.removeAllViews();
-        tagApps.clear();
-        firstFavView = null;
-        firstAllView = null;
-        lastSignature = null;
-        loadGen++; // una lettura in corso non deve rimettere riquadri appena liberati
-        apps = new ArrayList<>();
-        byKey = new HashMap<>();
-        AppRepository.dropAll();
-        releaseWallpaper();
-        shelf.release();
-        packagesDirty = true; // al ritorno: ricarica (veloce, dal disco)
     }
 
     @Override
@@ -305,34 +290,17 @@ public class MainActivity extends Activity {
         heroH = Math.max(dp(150), Math.round(screenH * 0.60f) - dp(18) - dp(42) - dp(16));
         col.addView(buildHero(), insetParams(heroH));
 
-        // Dock in vetro con i preferiti: i riquadri restano allineati alla griglia sotto.
         favGrid = newGrid();
-        LinearLayout dock = new LinearLayout(this);
-        dock.setOrientation(LinearLayout.VERTICAL);
-        dock.setClipChildren(false);
-        dock.setClipToPadding(false);
-        dock.setBackground(Ui.glass(this, 24));
-        dock.setPadding(0, dp(16), 0, dp(4));
-        dock.addView(favGrid, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        flp.topMargin = dp(12);
-        col.addView(dock, flp);
+        flp.topMargin = dp(16);
+        col.addView(favGrid, flp);
 
-        LinearLayout allRow = new LinearLayout(this);
-        allRow.setOrientation(LinearLayout.HORIZONTAL);
-        allRow.setGravity(Gravity.BOTTOM);
-        allHeader = Ui.text(this, "Tutte le app", 19, true, Ui.WHITE);
-        allCount = Ui.text(this, "", 15, false, 0x80FFFFFF);
-        allRow.addView(allHeader, wrap());
-        LinearLayout.LayoutParams cntp = wrap();
-        cntp.leftMargin = dp(10);
-        allRow.addView(allCount, cntp);
+        allHeader = Ui.text(this, "Tutte le app", 20, true, Ui.WHITE);
         LinearLayout.LayoutParams hlp = insetParams(ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = dp(26);
+        hlp.topMargin = dp(18);
         hlp.bottomMargin = dp(14);
-        col.addView(allRow, hlp);
+        col.addView(allHeader, hlp);
 
         allGrid = newGrid();
         col.addView(allGrid);
@@ -375,58 +343,43 @@ public class MainActivity extends Activity {
         ulp.rightMargin = dp(14);
         bar.addView(updatePill, ulp);
 
-        // Centro di controllo: una sola capsula di vetro con Cerca, Impostazioni, Opzioni e l'ora.
-        LinearLayout cc = new LinearLayout(this);
-        cc.setOrientation(LinearLayout.HORIZONTAL);
-        cc.setGravity(Gravity.CENTER_VERTICAL);
-        cc.setClipChildren(false);
-        cc.setClipToPadding(false);
-        cc.setBackground(Ui.glass(this, 999));
-        cc.setPadding(dp(4), dp(4), dp(16), dp(4));
-
-        cc.addView(roundButton(R.drawable.ic_search, "Cerca", true, v -> showSearch()), roundParams());
-        View settings = roundButton(R.drawable.ic_settings, "Impostazioni del Fire Stick", true,
+        bar.addView(roundButton(R.drawable.ic_search, "Cerca", 0x24FFFFFF, v -> showSearch()), roundParams());
+        View settings = roundButton(R.drawable.ic_settings, "Impostazioni del Fire Stick", 0x24FFFFFF,
                 v -> openSystemSettings());
         settings.setOnLongClickListener(v -> {
             showOptions(0);
             return true;
         });
-        cc.addView(settings, roundParams());
-        cc.addView(roundButton(R.drawable.ic_launcher, "Opzioni FireRun", false, v -> showOptions(0)),
-                roundParams());
+        bar.addView(settings, roundParams());
+        bar.addView(appIconButton(), roundParams());
 
-        View sep = new View(this);
-        sep.setBackgroundColor(0x40FFFFFF);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(18));
-        slp.leftMargin = dp(6);
-        slp.rightMargin = dp(12);
-        cc.addView(sep, slp);
-
-        // Orologio minimale: "sab 12 dic   11:43" su una riga.
-        dateView = Ui.text(this, "", 13, false, 0xCCFFFFFF);
-        clock = Ui.text(this, "", 17, true, Ui.WHITE);
+        // Orologio minimale: "dom 8 nov   05:34" su una riga, con un'ombra leggera per
+        // restare leggibile su qualsiasi sfondo (anche le immagini chiare).
+        dateView = Ui.text(this, "", 14, false, 0xD9FFFFFF);
+        clock = Ui.text(this, "", 18, true, Ui.WHITE);
         clock.setTypeface(Ui.MEDIUM);
-        cc.addView(dateView, wrap());
+        for (TextView t : new TextView[]{dateView, clock}) t.setShadowLayer(dp(4), 0, dp(1), 0x99000000);
+        LinearLayout.LayoutParams dlp = wrap();
+        dlp.leftMargin = dp(8);
+        bar.addView(dateView, dlp);
         LinearLayout.LayoutParams clp = wrap();
-        clp.leftMargin = dp(14);
-        cc.addView(clock, clp);
-
-        bar.addView(cc, wrap());
+        clp.leftMargin = dp(10);
+        bar.addView(clock, clp);
         return bar;
     }
 
     private LinearLayout.LayoutParams roundParams() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
-        lp.rightMargin = dp(4);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        lp.rightMargin = dp(10);
         return lp;
     }
 
-    /** Pulsante rotondo nella capsula: a riposo trasparente, selezionato bianco (icona scura). */
-    private View roundButton(int icon, String description, boolean tint, View.OnClickListener click) {
+    /** Pulsante rotondo in alto a destra: a riposo vetro (o arancio), selezionato bianco. */
+    private View roundButton(int icon, String description, int normalFill, View.OnClickListener click) {
         FrameLayout b = new FrameLayout(this);
         GradientDrawable normal = new GradientDrawable();
         normal.setShape(GradientDrawable.OVAL);
-        normal.setColor(0x00FFFFFF);
+        normal.setColor(normalFill);
         GradientDrawable focused = new GradientDrawable();
         focused.setShape(GradientDrawable.OVAL);
         focused.setColor(Ui.WHITE);
@@ -443,17 +396,36 @@ public class MainActivity extends Activity {
         ImageView iv = new ImageView(this);
         iv.setImageResource(icon);
         iv.setDuplicateParentStateEnabled(true);
-        if (tint) {
-            iv.setImageTintList(new ColorStateList(
-                    new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}},
-                    new int[]{Ui.INK, Ui.INK, Ui.WHITE}));
-        }
-        int sz = tint ? dp(18) : dp(22);
-        b.addView(iv, new FrameLayout.LayoutParams(sz, sz, Gravity.CENTER));
+        iv.setImageTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}},
+                new int[]{Ui.INK, Ui.INK, Ui.WHITE}));
+        b.addView(iv, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
 
         b.setOnFocusChangeListener((v, has) -> {
             float s = has ? 1.12f : 1f;
             v.animate().scaleX(s).scaleY(s).setDuration(120).start();
+            if (has) scroll.smoothScrollTo(0, 0);
+        });
+        return b;
+    }
+
+    /** Pulsante Opzioni: l'icona di FireRun, con l'anello bianco quando è selezionata. */
+    private View appIconButton() {
+        FrameLayout b = new FrameLayout(this);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(R.drawable.ic_launcher);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        b.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        b.setFocusable(true);
+        b.setClickable(true);
+        b.setContentDescription("Opzioni FireRun");
+        b.setOnClickListener(v -> showOptions(0));
+        final GradientDrawable ring = Ui.ring(this, 10);
+        b.setOnFocusChangeListener((v, has) -> {
+            float sc = has ? 1.14f : 1f;
+            v.animate().scaleX(sc).scaleY(sc).setDuration(120).start();
+            b.setForeground(has ? ring : null);
             if (has) scroll.smoothScrollTo(0, 0);
         });
         return b;
@@ -465,40 +437,18 @@ public class MainActivity extends Activity {
         hero.setGravity(Gravity.BOTTOM);
         hero.setPadding(0, 0, 0, dp(6));
 
-        heroOver = Ui.text(this, "", 11, true, 0xB3FFFFFF);
-        heroOver.setLetterSpacing(0.2f);
-        heroTitle = Ui.oneLine(Ui.text(this, "FireRun", 50, true, Ui.WHITE));
-        heroTitle.setLetterSpacing(-0.035f);
-        heroTitle.setPadding(0, dp(4), 0, dp(4));
-        heroTitle.setShadowLayer(dp(12), 0, dp(2), 0x59000000);
-
-        LinearLayout metaRow = new LinearLayout(this);
-        metaRow.setOrientation(LinearLayout.HORIZONTAL);
-        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+        heroOver = Ui.text(this, "", 11, true, 0xB8FFFFFF);
+        heroOver.setLetterSpacing(0.16f);
+        heroTitle = Ui.oneLine(Ui.text(this, "FireRun", 46, true, Ui.WHITE));
+        heroTitle.setShadowLayer(dp(10), 0, dp(2), 0x4D000000); // più leggibile sugli sfondi chiari
+        heroTitle.setLetterSpacing(-0.03f);
+        heroTitle.setPadding(0, dp(6), 0, dp(6));
         heroMeta = Ui.oneLine(Ui.text(this, "Caricamento app…", 14, false, 0xC7FFFFFF));
-        metaRow.addView(heroMeta, wrap());
-        metaRow.addView(hint("OK", "Apri"), hintParams());
-        metaRow.addView(hint("Menu", "Opzioni"), hintParams());
 
         hero.addView(heroOver);
         hero.addView(heroTitle);
-        hero.addView(metaRow);
+        hero.addView(heroMeta);
         return hero;
-    }
-
-    /** Piccola capsula di vetro con il tasto del telecomando e cosa fa (non selezionabile). */
-    private View hint(String key, String what) {
-        TextView t = Ui.text(this, key + "  " + what, 11, true, 0xE6FFFFFF);
-        t.setTypeface(Ui.MEDIUM);
-        t.setBackground(Ui.glass(this, 999));
-        t.setPadding(dp(10), dp(3), dp(10), dp(4));
-        return t;
-    }
-
-    private LinearLayout.LayoutParams hintParams() {
-        LinearLayout.LayoutParams lp = wrap();
-        lp.leftMargin = dp(10);
-        return lp;
     }
 
     private LinearLayout.LayoutParams wrap() {
@@ -513,7 +463,13 @@ public class MainActivity extends Activity {
         final Context app = getApplicationContext();
         try {
             io.execute(() -> {
-                final List<AppEntry> list = AppRepository.load(app, tileW, tileH);
+                final List<AppEntry> list;
+                try {
+                    list = AppRepository.load(app);
+                } catch (RuntimeException e) {
+                    // Meglio tenere la griglia di prima che chiudere FireRun.
+                    return;
+                }
                 ui.post(() -> {
                     if (gen != loadGen || isFinishing() || isDestroyed()) return;
                     if (signature(list).equals(lastSignature)) {
@@ -532,9 +488,7 @@ public class MainActivity extends Activity {
     /** Impronta di ciò che si vede in griglia: app installate (e nomi), preferiti, app nascoste. */
     private String signature(List<AppEntry> list) {
         StringBuilder b = new StringBuilder();
-        for (AppEntry a : list) {
-            b.append(a.key).append('=').append(a.label).append(a.art != null ? '|' : '!');
-        }
+        for (AppEntry a : list) b.append(a.key).append('=').append(a.label).append('|');
         b.append("#").append(prefs.dock()).append("#").append(new java.util.TreeSet<>(prefs.hidden()));
         return b.toString();
     }
@@ -544,11 +498,24 @@ public class MainActivity extends Activity {
     }
 
     private void rebuildAll() {
-        lastSignature = signature(apps);
         tagApps.clear();
         byKey = new HashMap<>();
         for (AppEntry a : apps) byKey.put(a.key, a);
-        if (!apps.isEmpty()) prefs.pruneLaunches(byKey.keySet());
+        if (!apps.isEmpty()) {
+            // Preferiti, app nascoste e date seguono l'app anche se un aggiornamento cambia
+            // il nome della sua schermata iniziale, e restano se l'app è solo momentaneamente
+            // assente dall'elenco. Si tolgono solo le app davvero disinstallate.
+            List<String> dockKeys = prefs.dock();
+            List<String> fixedDock = resolveKeys(dockKeys);
+            if (!fixedDock.equals(dockKeys)) prefs.setDock(fixedDock);
+            Set<String> hiddenKeys = prefs.hidden();
+            Set<String> fixedHidden = new java.util.HashSet<>(resolveKeys(new ArrayList<>(hiddenKeys)));
+            if (!fixedHidden.equals(hiddenKeys)) prefs.setHidden(fixedHidden);
+            Set<String> keepLaunch = new java.util.HashSet<>(byKey.keySet());
+            for (String k : prefs.launchKeys()) if (isInstalled(pkgOf(k))) keepLaunch.add(k);
+            prefs.pruneLaunches(keepLaunch);
+        }
+        lastSignature = signature(apps);
         firstFavView = null;
         firstAllView = null;
 
@@ -562,19 +529,14 @@ public class MainActivity extends Activity {
 
         // --- preferiti + Aggiungi ---
         favGrid.removeAllViews();
-        List<String> keys = prefs.dock();
-        List<String> cleaned = new ArrayList<>();
         int i = 0;
-        for (String k : keys) {
+        for (String k : visibleDock()) {
             AppEntry a = byKey.get(k);
-            if (a == null) continue;
-            cleaned.add(k);
             View cell = appCell(a, SEC_FAV, i < COLUMNS);
             if (firstFavView == null) firstFavView = cell.findViewWithTag(SEC_FAV + a.key);
             favGrid.addView(cell, cellParams());
             i++;
         }
-        if (cleaned.size() != keys.size() && !apps.isEmpty()) prefs.setDock(cleaned);
         View add = addCell(i < COLUMNS);
         favGrid.addView(add, cellParams());
         if (firstFavView == null) firstFavView = add.findViewWithTag("act:add");
@@ -590,7 +552,7 @@ public class MainActivity extends Activity {
             allGrid.addView(cell, cellParams());
             n++;
         }
-        allCount.setText(String.valueOf(n));
+        allHeader.setText("Tutte le app (" + n + ")");
 
         // Dopo ogni ricarica le AppEntry sono nuove: aggancia il Top Shelf a quella aggiornata.
         if (heroApp != null) heroApp = byKey.get(heroApp.key);
@@ -612,6 +574,55 @@ public class MainActivity extends Activity {
         col.requestLayout();
     }
 
+    private static String pkgOf(String key) {
+        int slash = key.indexOf('/');
+        return slash > 0 ? key.substring(0, slash) : key;
+    }
+
+    private boolean isInstalled(String pkg) {
+        try {
+            getPackageManager().getApplicationInfo(pkg, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Aggiorna un elenco di app salvate: chiave cambiata (stessa app, altra schermata
+     * iniziale) → nuova chiave; app installata ma ora assente dall'elenco → resta;
+     * app disinstallata → via. Niente doppioni.
+     */
+    private List<String> resolveKeys(List<String> keys) {
+        Map<String, String> byPkg = new HashMap<>();
+        for (AppEntry a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a.key);
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String k : keys) {
+            if (byKey.containsKey(k)) {
+                out.add(k);
+                continue;
+            }
+            String moved = byPkg.get(pkgOf(k));
+            if (moved != null) out.add(moved);
+            else if (isInstalled(pkgOf(k))) out.add(k);
+        }
+        return new ArrayList<>(out);
+    }
+
+    /** Preferiti che si vedono davvero (le app momentaneamente assenti restano salvate ma non compaiono). */
+    private List<String> visibleDock() {
+        List<String> out = new ArrayList<>();
+        for (String k : prefs.dock()) if (byKey.containsKey(k) && !out.contains(k)) out.add(k);
+        return out;
+    }
+
+    /** Salva l'ordine dei preferiti visibili, tenendo in coda quelli momentaneamente assenti. */
+    private void saveDock(List<String> visible) {
+        List<String> all = new ArrayList<>(visible);
+        for (String k : prefs.dock()) if (!byKey.containsKey(k) && !all.contains(k)) all.add(k);
+        prefs.setDock(all);
+    }
+
     /** Ogni cella occupa un riquadro più mezzo spazio per lato: 5 colonne = larghezza esatta. */
     private GridLayout.LayoutParams cellParams() {
         GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
@@ -623,10 +634,7 @@ public class MainActivity extends Activity {
 
     // ================================================================ riquadri
 
-    /**
-     * Riquadro di un'app: l'immagine già pronta (banner TV, o icona su sfondo sfumato),
-     * un filo di vetro sul bordo e, sotto, il nome visibile solo se selezionato.
-     */
+    /** Riquadro di un'app: banner TV (o icona e nome) e, sotto, il nome visibile solo se selezionato. */
     private View appCell(final AppEntry app, final String section, final boolean firstRow) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
@@ -634,26 +642,53 @@ public class MainActivity extends Activity {
         cell.setClipChildren(false);
 
         FrameLayout tile = new FrameLayout(this);
-        tile.setBackground(Ui.round(this, TILE_RADIUS, app.color));
+        tile.setBackground(Ui.round(this, TILE_R, Ui.hue(app.pkg)));
         tile.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
         tile.setClipToOutline(true);
         tile.setElevation(dp(2));
 
-        android.graphics.Bitmap art = app.art;
-        if (art != null) {
+        if (app.banner != null) {
             ImageView iv = new ImageView(this);
-            iv.setScaleType(ImageView.ScaleType.FIT_XY); // già alla misura esatta
-            iv.setImageBitmap(art);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setImageDrawable(copy(app.banner));
             tile.addView(iv, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
-            TextView name = Ui.text(this, app.label, 15, true, Ui.WHITE);
-            name.setGravity(Gravity.CENTER);
-            name.setMaxLines(2);
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            name.setPadding(dp(10), 0, dp(10), 0);
-            tile.addView(name, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            // Come Apple TV per le app senza banner: sfondo sfumato dal colore dell'icona e
+            // icona grande al centro; il nome compare sotto quando il riquadro è selezionato.
+            int c = appColor(app);
+            float[] hsv = new float[3];
+            Color.colorToHSV(c, hsv);
+            float v = hsv[2];
+            hsv[2] = Math.min(1f, v * 1.18f);
+            int top = Color.HSVToColor(hsv);
+            hsv[2] = v * 0.42f;
+            int bottom = Color.HSVToColor(hsv);
+            GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, bottom});
+            bg.setCornerRadius(dp(TILE_R));
+            tile.setBackground(bg);
+            GradientDrawable gloss = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0x33FFFFFF, 0x00FFFFFF, 0x00FFFFFF});
+            View glossView = new View(this);
+            glossView.setBackground(gloss);
+            tile.addView(glossView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            Drawable icon = app.icon(getPackageManager());
+            if (icon != null) {
+                ImageView iv = new ImageView(this);
+                iv.setImageDrawable(copy(icon));
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                int sz = Math.round(tileH * 0.58f);
+                tile.addView(iv, new FrameLayout.LayoutParams(sz, sz, Gravity.CENTER));
+            } else {
+                TextView name = Ui.text(this, app.label, 15, true, Ui.WHITE);
+                name.setGravity(Gravity.CENTER);
+                name.setMaxLines(2);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                name.setPadding(dp(10), 0, dp(10), 0);
+                tile.addView(name, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            }
         }
         cell.addView(tile, new LinearLayout.LayoutParams(tileW, tileH));
 
@@ -671,7 +706,7 @@ public class MainActivity extends Activity {
         return cell;
     }
 
-    /** Riquadro di vetro «Aggiungi» in fondo ai preferiti. */
+    /** Riquadro tratteggiato «Aggiungi» in fondo ai preferiti. */
     private View addCell(boolean firstRow) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
@@ -681,13 +716,12 @@ public class MainActivity extends Activity {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(Ui.glass(this, TILE_RADIUS));
-        FrameLayout plusBox = new FrameLayout(this);
-        plusBox.setBackground(Ui.round(this, 999, 0x24FFFFFF));
+        GradientDrawable bg = Ui.round(this, TILE_R, 0x0FFFFFFF);
+        bg.setStroke(dp(2), 0x73FFFFFF, dp(7), dp(5));
+        tile.setBackground(bg);
         ImageView plus = new ImageView(this);
         plus.setImageResource(R.drawable.ic_plus);
-        plusBox.addView(plus, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
-        tile.addView(plusBox, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        tile.addView(plus, new LinearLayout.LayoutParams(dp(26), dp(26)));
         TextView t = Ui.text(this, "Aggiungi", 13, true, 0xD9FFFFFF);
         LinearLayout.LayoutParams tlp = wrap();
         tlp.topMargin = dp(6);
@@ -726,20 +760,28 @@ public class MainActivity extends Activity {
         tile.setFocusable(true);
         tile.setClickable(true);
         tile.setOnClickListener(click);
-        final Drawable rest = app != null ? Gfx.restRim(dp(TILE_RADIUS), Math.max(1, dp(1))) : null;
-        final Drawable sheen = Gfx.focusSheen(dp(TILE_RADIUS), Math.max(2, dp(1.5f)));
-        tile.setForeground(rest);
+        final Drawable sheen = sheen();
         tile.setOnFocusChangeListener((v, has) -> {
             float s = has ? FOCUS_SCALE : 1f;
-            v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(16) : 0).setDuration(180).start();
-            v.setForeground(has ? sheen : rest);
-            label.animate().alpha(has ? 1f : 0f).setDuration(160).start();
+            // withLayer: durante l'ingrandimento il riquadro è un'unica texture, più leggera da animare.
+            v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(16) : 0).setDuration(140).withLayer().start();
+            v.setForeground(has ? sheen : null);
+            label.animate().alpha(has ? 1f : 0f).setDuration(140).start();
             if (!has) return;
             focusTag = tag;
             if (app != null) showHero(app, section);
             if (firstRow) scroll.smoothScrollTo(0, 0);
             else ensureVisible(v);
         });
+    }
+
+    /** Riflesso chiaro in alto + bordo sottile: l'effetto "vetro" dei riquadri selezionati. */
+    private Drawable sheen() {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x4DFFFFFF, 0x0DFFFFFF, 0x00FFFFFF});
+        g.setCornerRadius(dp(TILE_R));
+        g.setStroke(Math.max(1, dp(1.5f)), 0x99FFFFFF);
+        return g;
     }
 
     /** Scorre la pagina quanto basta perché il riquadro (ingrandito) e il suo nome restino ben dentro lo schermo. */
@@ -763,15 +805,27 @@ public class MainActivity extends Activity {
         heroOver.setText(SEC_FAV.equals(section) ? "PREFERITO" : "APP");
         heroTitle.setText(app.label);
         long ts = prefs.lastLaunch(app.key);
-        String meta = app.leanback ? "App TV" : "App";
+        String meta = "Premi OK per aprire  ·  ≡ per le opzioni";
         if (ts > 0) {
             long now = System.currentTimeMillis();
             CharSequence when = now - ts < DateUtils.MINUTE_IN_MILLIS ? "adesso"
                     : DateUtils.getRelativeTimeSpanString(ts, now, DateUtils.MINUTE_IN_MILLIS);
-            meta = "Aperta " + when;
+            meta = "Aperta " + when + "   ·   " + meta;
         }
         heroMeta.setText(meta);
-        shelf.setApp(app.seed, app.color);
+        shelf.setAppColor(appColor(app));
+    }
+
+    /**
+     * Colore medio del banner (o dell'icona) per tingere il Top Shelf, come fa Apple TV.
+     * Di norma è già pronto (lo calcola AppRepository fuori dal thread UI).
+     */
+    private int appColor(AppEntry a) {
+        if (a.hasColor()) return a.color();
+        int color = Ui.averageColor(copy(a.banner != null ? a.banner : a.icon(getPackageManager())),
+                Ui.hue(a.pkg));
+        a.setColor(color);
+        return color;
     }
 
     private void restoreFocus() {
@@ -828,7 +882,9 @@ public class MainActivity extends Activity {
     }
 
     private void showAppMenu(final AppEntry app) {
-        final List<String> dock = prefs.dock();
+        // Indici sui preferiti visibili: prima contavano anche app non mostrate, e «Sposta»
+        // poteva scambiare il riquadro con uno invisibile (sembrava non fare nulla).
+        final List<String> dock = visibleDock();
         final int idx = dock.indexOf(app.key);
         final Set<String> hidden = prefs.hidden();
         List<GlassMenu.Item> items = GlassMenu.list();
@@ -837,7 +893,7 @@ public class MainActivity extends Activity {
         if (idx < 0) {
             items.add(new GlassMenu.Item("Aggiungi ai preferiti", () -> {
                 dock.add(app.key);
-                prefs.setDock(dock);
+                saveDock(dock);
                 focusTag = SEC_FAV + app.key;
                 rebuildAll();
             }).icon(R.drawable.ic_star));
@@ -848,7 +904,7 @@ public class MainActivity extends Activity {
                     () -> moveDock(dock, idx, idx + 1, app)).icon(R.drawable.ic_arrow_right));
             items.add(new GlassMenu.Item("Rimuovi dai preferiti", () -> {
                 dock.remove(app.key);
-                prefs.setDock(dock);
+                saveDock(dock);
                 if ((SEC_FAV + app.key).equals(focusTag)) focusTag = null;
                 rebuildAll();
             }).icon(R.drawable.ic_star_off));
@@ -872,13 +928,13 @@ public class MainActivity extends Activity {
         items.add(new GlassMenu.Item("Disinstalla", () -> startSafe(new Intent(
                 Intent.ACTION_DELETE, Uri.parse("package:" + app.pkg)))).divider().danger().icon(R.drawable.ic_trash));
 
-        GlassMenu.show(this, copy(app.icon(getPackageManager())), app.color, app.label, app.pkg, items);
+        GlassMenu.show(this, copy(app.icon(getPackageManager())), Ui.hue(app.pkg), app.label, app.pkg, items);
     }
 
     private void moveDock(List<String> dock, int from, int to, AppEntry app) {
         String k = dock.remove(from);
         dock.add(to, k);
-        prefs.setDock(dock);
+        saveDock(dock);
         focusTag = SEC_FAV + app.key;
         rebuildAll();
     }
@@ -886,7 +942,7 @@ public class MainActivity extends Activity {
     // ================================================================ Aggiungi: scegli i preferiti
 
     private void showAddApps() {
-        final List<String> dock = prefs.dock();
+        final List<String> dock = visibleDock();
         final List<String> before = new ArrayList<>(dock);
 
         LinearLayout panel = new LinearLayout(this);
@@ -932,7 +988,7 @@ public class MainActivity extends Activity {
             cell.setClipChildren(false);
 
             final FrameLayout icon = new FrameLayout(this);
-            icon.setBackground(Ui.round(this, 16, a.color));
+            icon.setBackground(Ui.round(this, 15, Ui.hue(a.pkg)));
             icon.setClipChildren(false);
             Drawable ic = a.icon(getPackageManager());
             if (ic != null) {
@@ -955,7 +1011,7 @@ public class MainActivity extends Activity {
             icon.setFocusable(true);
             icon.setClickable(true);
             icon.setContentDescription(a.label);
-            final GradientDrawable ring = Ui.ring(this, 16);
+            final GradientDrawable ring = Ui.ring(this, 15);
             icon.setOnFocusChangeListener((v, has) -> {
                 Ui.focusScale(v, has, 1.1f);
                 icon.setForeground(has ? ring : null);
@@ -1002,14 +1058,13 @@ public class MainActivity extends Activity {
         final Dialog d = GlassMenu.frame(this, panel, dp(720), Gravity.CENTER, 0);
         done.setOnClickListener(v -> d.dismiss());
         d.setOnDismissListener(di -> {
-            for (AppEntry a : apps) a.dropExtras(); // le icone servivano solo a questa finestra
+            for (AppEntry a : apps) a.dropIconIfBanner(); // le icone servivano solo a questa finestra
             if (dock.equals(before)) return;              // niente cambiato: niente ricostruzione
-            prefs.setDock(dock);
+            saveDock(dock);
             focusTag = null;
             rebuildAll();
         });
-        d.show();
-        if (first != null) first.requestFocus();
+        if (GlassMenu.showSafe(this, d) && first != null) first.requestFocus();
     }
 
     // ================================================================ cerca
@@ -1027,10 +1082,10 @@ public class MainActivity extends Activity {
         field.setTextColor(Ui.WHITE);
         field.setTextSize(18);
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        GradientDrawable fbg = Ui.round(this, 999, 0x1FFFFFFF);
+        GradientDrawable fbg = Ui.round(this, 12, 0x1FFFFFFF);
         fbg.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
         field.setBackground(fbg);
-        field.setPadding(dp(18), dp(10), dp(18), dp(10));
+        field.setPadding(dp(14), dp(10), dp(14), dp(10));
         Drawable lens = getDrawable(R.drawable.ic_search).mutate();
         lens.setBounds(0, 0, dp(18), dp(18));
         field.setCompoundDrawablesRelative(lens, null, null, null);
@@ -1097,8 +1152,7 @@ public class MainActivity extends Activity {
             d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                     | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         }
-        d.show();
-        field.requestFocus();
+        if (GlassMenu.showSafe(this, d)) field.requestFocus();
     }
 
     private static String fold(String s) {
@@ -1192,8 +1246,7 @@ public class MainActivity extends Activity {
         addRow(g2, rows, "Sfondo", ShelfView.NAMES[theme], Ui.TEXT_DIM, holder, i -> {
             int next = (theme + 1) % ShelfView.themeCount();
             if (next == ShelfView.THEME_IMAGE && !hasImage) next = (next + 1) % ShelfView.themeCount();
-            prefs.setTheme(next);
-            shelf.setTheme(next);
+            applyTheme(next);
             if (next == ShelfView.THEME_IMAGE) checkWallpaper(); // la carica solo ora
             else releaseWallpaper();
             showOptions(i);
@@ -1253,14 +1306,15 @@ public class MainActivity extends Activity {
                 Math.min(maxH, groups.getMeasuredHeight())));
 
         holder[0] = GlassMenu.frame(this, outer, dp(600), Gravity.CENTER, 0);
-        holder[0].show();
-        rows.get(Math.max(0, Math.min(focusIndex, rows.size() - 1))).requestFocus();
+        if (GlassMenu.showSafe(this, holder[0])) {
+            rows.get(Math.max(0, Math.min(focusIndex, rows.size() - 1))).requestFocus();
+        }
     }
 
     private LinearLayout group(LinearLayout panel) {
         LinearLayout g = new LinearLayout(this);
         g.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = Ui.round(this, 18, 0x0FFFFFFF);
+        GradientDrawable bg = Ui.round(this, 14, 0x12FFFFFF);
         bg.setStroke(Math.max(1, dp(1)), 0x14FFFFFF);
         g.setBackground(bg);
         g.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -1280,16 +1334,10 @@ public class MainActivity extends Activity {
         row.setMinimumHeight(dp(40));
         row.setFocusable(true);
         row.setClickable(true);
-        row.setBackground(Ui.rowBackground(this));
-        TextView l = Ui.text(this, label, 14, false, Ui.WHITE);
-        l.setTextColor(Ui.onWhite(Ui.WHITE));
-        l.setDuplicateParentStateEnabled(true);
-        row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView val = Ui.text(this, value, 13, true, valueColor);
-        // Sulla riga bianca i colori chiari (verde, arancio) non si leggono: diventano scuri.
-        val.setTextColor(Ui.onWhite(valueColor));
-        val.setDuplicateParentStateEnabled(true);
-        row.addView(val);
+        row.setBackground(Ui.rowBackground(this, 0x2EFFFFFF, true));
+        row.addView(Ui.text(this, label, 14, false, Ui.WHITE),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(Ui.text(this, value, 13, true, valueColor));
         final int index = rows.size();
         row.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
@@ -1413,41 +1461,45 @@ public class MainActivity extends Activity {
         final boolean wanted = prefs.theme() == ShelfView.THEME_IMAGE;
         try {
             io.execute(() -> {
-                final boolean imported = importWallpaperFromDownload();
-                final java.io.File f = wallpaperFile();
-                if (!f.isFile()) {
-                    ui.post(() -> {
-                        if (isDestroyed()) return;
-                        releaseWallpaper();
-                        if (prefs.theme() == ShelfView.THEME_IMAGE) {
-                            prefs.setTheme(0);
-                            shelf.setTheme(0);
-                        }
-                    });
-                    return;
+                try {
+                    loadWallpaper(wanted, sw, sh);
+                } catch (RuntimeException ignored) {
+                    // un file illeggibile non deve chiudere FireRun
                 }
-                // Con un altro sfondo scelto l'immagine non si tiene in memoria.
-                if (!imported && !wanted) return;
-                final long stamp = f.lastModified() ^ (f.length() << 20);
-                if (!imported && stamp == loadedWallpaperStamp) return;
-                final Bitmap b = decodeFill(f, sw, sh);
-                ui.post(() -> {
-                    if (isDestroyed()) return;
-                    if (b == null) {
-                        toast("L'immagine di sfondo non è valida (usa un JPG o PNG)");
-                        return;
-                    }
-                    loadedWallpaperStamp = stamp;
-                    shelf.setImage(b);
-                    if (imported) {
-                        prefs.setTheme(ShelfView.THEME_IMAGE);
-                        shelf.setTheme(ShelfView.THEME_IMAGE);
-                        toast("Nuovo sfondo applicato");
-                    }
-                });
             });
         } catch (RuntimeException ignored) {
         }
+    }
+
+    private void loadWallpaper(final boolean wanted, final int sw, final int sh) {
+        final boolean imported = importWallpaperFromDownload();
+        final java.io.File f = wallpaperFile();
+        if (!f.isFile()) {
+            ui.post(() -> {
+                if (isDestroyed()) return;
+                releaseWallpaper();
+                if (prefs.theme() == ShelfView.THEME_IMAGE) applyTheme(0);
+            });
+            return;
+        }
+        // Con un altro sfondo scelto l'immagine non si tiene in memoria.
+        if (!imported && !wanted) return;
+        final long stamp = f.lastModified() ^ (f.length() << 20);
+        if (!imported && stamp == loadedWallpaperStamp) return;
+        final Bitmap b = decodeFill(f, sw, sh);
+        ui.post(() -> {
+            if (isDestroyed()) return;
+            if (b == null) {
+                toast("L'immagine di sfondo non è valida (usa un JPG o PNG)");
+                return;
+            }
+            loadedWallpaperStamp = stamp;
+            shelf.setImage(b);
+            if (imported) {
+                applyTheme(ShelfView.THEME_IMAGE);
+                toast("Nuovo sfondo applicato");
+            }
+        });
     }
 
     /**
@@ -1488,8 +1540,17 @@ public class MainActivity extends Activity {
         //noinspection ResultOfMethodCallIgnored
         wallpaperFile().delete();
         releaseWallpaper();
-        prefs.setTheme(0);
-        shelf.setTheme(0);
+        applyTheme(0);
+    }
+
+    /**
+     * Cambia sfondo. Tornando a «Colore dell'app» il Top Shelf restava del colore del tema
+     * precedente finché non si spostava la selezione: ora riprende subito quello dell'app.
+     */
+    private void applyTheme(int t) {
+        prefs.setTheme(t);
+        shelf.setTheme(t);
+        if (heroApp != null) shelf.setAppColor(appColor(heroApp));
     }
 
     // ================================================================ aggiornamenti

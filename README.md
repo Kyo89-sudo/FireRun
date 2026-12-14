@@ -9,7 +9,7 @@
   <img alt="Root non necessario" src="https://img.shields.io/badge/root-non%20necessario-2E7D4F">
 </p>
 
-**FireRun** sostituisce la home del Fire TV Stick con una schermata pulita in stile Apple TV (tvOS 26, Liquid Glass):
+**FireRun** sostituisce la home del Fire TV Stick con una schermata pulita in stile Apple TV:
 solo le tue app, nessuna pubblicità, nessun contenuto sponsorizzato, nessun autoplay.
 Funziona senza root ed è pensato per il **Fire TV Stick 4K Max**, ma va su qualsiasi Fire TV
 e Android TV.
@@ -22,17 +22,15 @@ e Android TV.
 
 | | |
 |---|---|
-| **Top Shelf** | L'app selezionata in grande, con la sua immagine sfocata a tutto schermo e una dissolvenza da un'app all'altra. |
-| **Liquid Glass** | Preferiti in un dock di vetro, centro di controllo a capsula (Cerca, Impostazioni, Opzioni, ora), menu in vetro scuro con la voce selezionata in bianco. |
-| **Griglia stile Apple TV** | Banner 5:3 su 5 colonne. Il riquadro selezionato si solleva con ombra e un bordo di vetro luminoso e mostra il nome. |
+| **Top Shelf** | La metà alta mostra l'app selezionata in grande; lo sfondo prende il colore del suo banner. |
+| **Griglia stile Apple TV** | Banner 5:3 su 5 colonne. Il riquadro selezionato si solleva con ombra e riflesso e mostra il nome. |
 | **Preferiti** | In prima riga le tue app, scelte con il riquadro **Aggiungi** e riordinabili. Sotto, **Tutte le app**. |
 | **Menu dell'app** | Tieni premuto OK (o tasto ≡): apri, preferiti, sposta, nascondi, info, disinstalla. |
 | **Cerca** | Trova un'app scrivendo il nome. |
-| **Sfondi** | Immagine dell'app, Sequoia, Notte, Prugna, Grafite oppure **una tua immagine** inviata dal PC. |
+| **Sfondi** | Colore dell'app, Sequoia, Notte, Prugna, Grafite oppure **una tua immagine** inviata dal PC. |
 | **Tasto Home** | Premendo Home torni a FireRun e non alla home Amazon, che non si vede nemmeno per un istante. |
 | **Accensione e standby** | All'avvio e al risveglio compare FireRun. |
 | **Aggiornamenti** | Si aggiorna da solo dalle release di GitHub. |
-| **Leggero** | Riquadri salvati su disco già alla misura giusta: se Fire OS chiude FireRun per fare spazio, la home torna in un attimo. Quando la memoria scarseggia libera quasi tutto. |
 | **Privacy** | Un interruttore nelle Opzioni spegne tracciamento pubblicitario, invio dei dati di utilizzo, video automatici e notifiche a comparsa. Spegnendolo torna tutto com'era. |
 | **Pulizia Amazon** | Dal PC disattiva 34 pacchetti di pubblicità, ACR e telemetria, con anteprima e ripristino. Gli aggiornamenti di Fire OS restano attivi. |
 

@@ -13,7 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.TextView;
 
-/** Colori e mattoncini grafici condivisi (stile vetro "Liquid Glass" di tvOS 26). */
+/** Colori e mattoncini grafici condivisi (stile vetro "Sequoia"). */
 final class Ui {
     private Ui() {}
 
@@ -42,21 +42,11 @@ final class Ui {
         return g;
     }
 
-    /** Pannello in vetro scuro (menu e finestre). Fire OS non sfoca, quindi è più coprente. */
-    static Drawable sheet(Context c, float radiusDp) {
-        return Gfx.dark(dp(c, radiusDp), Math.max(1, dp(c, 1)));
-    }
-
-    /** Vetro chiaro (dock, capsule, gruppi di opzioni). */
-    static Drawable glass(Context c, float radiusDp) {
-        return Gfx.light(dp(c, radiusDp), Math.max(1, dp(c, 1)));
-    }
-
-    /** Colori di testo che diventano scuri quando la riga (bianca) è selezionata. */
-    static ColorStateList onWhite(int normal) {
-        return new ColorStateList(
-                new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}},
-                new int[]{INK, INK, normal});
+    /** Pannello in vetro scuro (menu e finestre). Fire OS non sfoca, quindi è più opaco. */
+    static GradientDrawable sheet(Context c, float radiusDp) {
+        GradientDrawable g = round(c, radiusDp, 0xEB20232A);
+        g.setStroke(Math.max(1, dp(c, 1)), 0x29FFFFFF);
+        return g;
     }
 
     /** Bordo bianco di selezione. */
@@ -131,14 +121,48 @@ final class Ui {
         return t;
     }
 
-    /** Riga selezionabile dentro menu e finestre: selezionata diventa bianca, come su tvOS. */
-    static StateListDrawable rowBackground(Context c) {
-        GradientDrawable f = round(c, 12, WHITE);
+    /** Riga selezionabile dentro menu e finestre. */
+    static StateListDrawable rowBackground(Context c, int focusedFill, boolean withRing) {
+        GradientDrawable f = round(c, 10, focusedFill);
+        if (withRing) f.setStroke(dp(c, 2), WHITE);
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_focused}, f);
         bg.addState(new int[]{android.R.attr.state_pressed}, f);
         bg.addState(new int[]{}, round(c, 10, Color.TRANSPARENT));
         return bg;
+    }
+
+    /**
+     * Colore medio (pixel non trasparenti) di un banner o di un'icona, reso "vivace ma
+     * non abbagliante" per il Top Shelf; fallback se il disegno non riesce.
+     */
+    static int averageColor(android.graphics.drawable.Drawable d, int fallback) {
+        if (d == null) return fallback;
+        try {
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(16, 9,
+                    android.graphics.Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, 16, 9);
+            d.draw(new android.graphics.Canvas(b));
+            int[] px = new int[16 * 9];
+            b.getPixels(px, 0, 16, 0, 0, 16, 9);
+            b.recycle();
+            long r = 0, g = 0, bl = 0, n = 0;
+            for (int c : px) {
+                if (Color.alpha(c) < 128) continue;
+                r += Color.red(c);
+                g += Color.green(c);
+                bl += Color.blue(c);
+                n++;
+            }
+            if (n == 0) return fallback;
+            float[] hsv = new float[3];
+            Color.RGBToHSV((int) (r / n), (int) (g / n), (int) (bl / n), hsv);
+            hsv[1] = Math.max(hsv[1], 0.45f);                   // un po' di colore anche dai banner grigi
+            hsv[2] = Math.min(Math.max(hsv[2], 0.35f), 0.62f);  // né nero né abbagliante
+            return Color.HSVToColor(hsv);
+        } catch (OutOfMemoryError | RuntimeException e) {
+            return fallback;
+        }
     }
 
     static void focusScale(View v, boolean has, float scale) {
