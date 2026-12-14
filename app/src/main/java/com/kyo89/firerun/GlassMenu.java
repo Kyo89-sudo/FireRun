@@ -116,7 +116,7 @@ final class GlassMenu {
                     ViewGroup.LayoutParams.WRAP_CONTENT));
             if (first == null) first = row;
         }
-        d.show();
+        if (!showSafe(a, d)) return d;
         if (first != null) first.requestFocus();
         return d;
     }
@@ -144,9 +144,19 @@ final class GlassMenu {
         panel.addView(ok, olp);
         final Dialog d = frame(a, panel, Ui.dp(a, 560), Gravity.CENTER, 0);
         ok.setOnClickListener(v -> d.dismiss());
-        d.show();
-        ok.requestFocus();
+        if (showSafe(a, d)) ok.requestFocus();
         return d;
+    }
+
+    /** Mostrare una finestra su un'activity che si sta chiudendo fa crollare l'app (BadTokenException). */
+    static boolean showSafe(Activity a, Dialog d) {
+        if (a.isFinishing() || a.isDestroyed()) return false;
+        try {
+            d.show();
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     static TextView menuRow(Context c, String label, boolean danger) {

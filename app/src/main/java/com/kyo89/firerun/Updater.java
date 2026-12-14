@@ -110,6 +110,7 @@ final class Updater {
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(c.getPackageName());
         int id = installer.createSession(params);
+        boolean committed = false;
         try (PackageInstaller.Session session = installer.openSession(id)) {
             try (OutputStream out = session.openWrite("base.apk", 0, apk.length());
                  InputStream in = new FileInputStream(apk)) {
@@ -120,6 +121,16 @@ final class Updater {
             PendingIntent pi = PendingIntent.getBroadcast(c, id, done,
                     PendingIntent.FLAG_UPDATE_CURRENT | FLAG_MUTABLE_COMPAT);
             session.commit(pi.getIntentSender());
+            committed = true;
+        } finally {
+            // Se qualcosa va storto la sessione va chiusa: prima restava aperta (con la copia
+            // dell'APK) a ogni tentativo fallito.
+            if (!committed) {
+                try {
+                    installer.abandonSession(id);
+                } catch (RuntimeException ignored) {
+                }
+            }
         }
     }
 
@@ -162,11 +173,14 @@ final class Updater {
 
     private static void download(String url, File dest) throws IOException {
         HttpURLConnection c = open(url);
+        long expected = c.getContentLength();
         try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(dest)) {
             copy(in, out);
         } finally {
             c.disconnect();
         }
+        // Connessione caduta a metà: il file è incompleto e l'installazione darebbe un errore poco chiaro.
+        if (expected > 0 && dest.length() != expected) throw new IOException("download incompleto, riprova");
     }
 
     private static void copy(InputStream in, OutputStream out) throws IOException {

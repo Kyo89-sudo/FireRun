@@ -79,7 +79,9 @@ final class Privacy {
                     }
                     ok &= put(cr, (Boolean) t[0], (String) t[1], NULL.equals(old) ? null : old);
                 }
-                sp.edit().clear().commit();
+                // La fotografia si butta solo se tutto è tornato com'era: altrimenti un secondo
+                // tentativo deve poter ancora rimettere i valori originali.
+                if (ok) sp.edit().clear().commit();
             }
         } catch (SecurityException e) {
             return false;

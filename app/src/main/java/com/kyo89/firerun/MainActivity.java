@@ -101,6 +101,11 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
+            // Durante l'aggiornamento di un'app Android manda prima «rimossa» e poi «aggiunta».
+            // Ricaricare in mezzo faceva sparire l'app per un attimo, e con lei il suo posto
+            // nei preferiti, che veniva perso per sempre. Si aspetta l'evento finale.
+            if (Intent.ACTION_PACKAGE_REMOVED.equals(i.getAction())
+                    && i.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return;
             if (started) reload();
             else packagesDirty = true;
         }
@@ -458,7 +463,13 @@ public class MainActivity extends Activity {
         final Context app = getApplicationContext();
         try {
             io.execute(() -> {
-                final List<AppEntry> list = AppRepository.load(app);
+                final List<AppEntry> list;
+                try {
+                    list = AppRepository.load(app);
+                } catch (RuntimeException e) {
+                    // Meglio tenere la griglia di prima che chiudere FireRun.
+                    return;
+                }
                 ui.post(() -> {
                     if (gen != loadGen || isFinishing() || isDestroyed()) return;
                     if (signature(list).equals(lastSignature)) {
@@ -487,11 +498,24 @@ public class MainActivity extends Activity {
     }
 
     private void rebuildAll() {
-        lastSignature = signature(apps);
         tagApps.clear();
         byKey = new HashMap<>();
         for (AppEntry a : apps) byKey.put(a.key, a);
-        if (!apps.isEmpty()) prefs.pruneLaunches(byKey.keySet());
+        if (!apps.isEmpty()) {
+            // Preferiti, app nascoste e date seguono l'app anche se un aggiornamento cambia
+            // il nome della sua schermata iniziale, e restano se l'app è solo momentaneamente
+            // assente dall'elenco. Si tolgono solo le app davvero disinstallate.
+            List<String> dockKeys = prefs.dock();
+            List<String> fixedDock = resolveKeys(dockKeys);
+            if (!fixedDock.equals(dockKeys)) prefs.setDock(fixedDock);
+            Set<String> hiddenKeys = prefs.hidden();
+            Set<String> fixedHidden = new java.util.HashSet<>(resolveKeys(new ArrayList<>(hiddenKeys)));
+            if (!fixedHidden.equals(hiddenKeys)) prefs.setHidden(fixedHidden);
+            Set<String> keepLaunch = new java.util.HashSet<>(byKey.keySet());
+            for (String k : prefs.launchKeys()) if (isInstalled(pkgOf(k))) keepLaunch.add(k);
+            prefs.pruneLaunches(keepLaunch);
+        }
+        lastSignature = signature(apps);
         firstFavView = null;
         firstAllView = null;
 
@@ -505,19 +529,14 @@ public class MainActivity extends Activity {
 
         // --- preferiti + Aggiungi ---
         favGrid.removeAllViews();
-        List<String> keys = prefs.dock();
-        List<String> cleaned = new ArrayList<>();
         int i = 0;
-        for (String k : keys) {
+        for (String k : visibleDock()) {
             AppEntry a = byKey.get(k);
-            if (a == null) continue;
-            cleaned.add(k);
             View cell = appCell(a, SEC_FAV, i < COLUMNS);
             if (firstFavView == null) firstFavView = cell.findViewWithTag(SEC_FAV + a.key);
             favGrid.addView(cell, cellParams());
             i++;
         }
-        if (cleaned.size() != keys.size() && !apps.isEmpty()) prefs.setDock(cleaned);
         View add = addCell(i < COLUMNS);
         favGrid.addView(add, cellParams());
         if (firstFavView == null) firstFavView = add.findViewWithTag("act:add");
@@ -553,6 +572,55 @@ public class MainActivity extends Activity {
             }
         });
         col.requestLayout();
+    }
+
+    private static String pkgOf(String key) {
+        int slash = key.indexOf('/');
+        return slash > 0 ? key.substring(0, slash) : key;
+    }
+
+    private boolean isInstalled(String pkg) {
+        try {
+            getPackageManager().getApplicationInfo(pkg, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Aggiorna un elenco di app salvate: chiave cambiata (stessa app, altra schermata
+     * iniziale) → nuova chiave; app installata ma ora assente dall'elenco → resta;
+     * app disinstallata → via. Niente doppioni.
+     */
+    private List<String> resolveKeys(List<String> keys) {
+        Map<String, String> byPkg = new HashMap<>();
+        for (AppEntry a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a.key);
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String k : keys) {
+            if (byKey.containsKey(k)) {
+                out.add(k);
+                continue;
+            }
+            String moved = byPkg.get(pkgOf(k));
+            if (moved != null) out.add(moved);
+            else if (isInstalled(pkgOf(k))) out.add(k);
+        }
+        return new ArrayList<>(out);
+    }
+
+    /** Preferiti che si vedono davvero (le app momentaneamente assenti restano salvate ma non compaiono). */
+    private List<String> visibleDock() {
+        List<String> out = new ArrayList<>();
+        for (String k : prefs.dock()) if (byKey.containsKey(k) && !out.contains(k)) out.add(k);
+        return out;
+    }
+
+    /** Salva l'ordine dei preferiti visibili, tenendo in coda quelli momentaneamente assenti. */
+    private void saveDock(List<String> visible) {
+        List<String> all = new ArrayList<>(visible);
+        for (String k : prefs.dock()) if (!byKey.containsKey(k) && !all.contains(k)) all.add(k);
+        prefs.setDock(all);
     }
 
     /** Ogni cella occupa un riquadro più mezzo spazio per lato: 5 colonne = larghezza esatta. */
@@ -814,7 +882,9 @@ public class MainActivity extends Activity {
     }
 
     private void showAppMenu(final AppEntry app) {
-        final List<String> dock = prefs.dock();
+        // Indici sui preferiti visibili: prima contavano anche app non mostrate, e «Sposta»
+        // poteva scambiare il riquadro con uno invisibile (sembrava non fare nulla).
+        final List<String> dock = visibleDock();
         final int idx = dock.indexOf(app.key);
         final Set<String> hidden = prefs.hidden();
         List<GlassMenu.Item> items = GlassMenu.list();
@@ -823,7 +893,7 @@ public class MainActivity extends Activity {
         if (idx < 0) {
             items.add(new GlassMenu.Item("Aggiungi ai preferiti", () -> {
                 dock.add(app.key);
-                prefs.setDock(dock);
+                saveDock(dock);
                 focusTag = SEC_FAV + app.key;
                 rebuildAll();
             }).icon(R.drawable.ic_star));
@@ -834,7 +904,7 @@ public class MainActivity extends Activity {
                     () -> moveDock(dock, idx, idx + 1, app)).icon(R.drawable.ic_arrow_right));
             items.add(new GlassMenu.Item("Rimuovi dai preferiti", () -> {
                 dock.remove(app.key);
-                prefs.setDock(dock);
+                saveDock(dock);
                 if ((SEC_FAV + app.key).equals(focusTag)) focusTag = null;
                 rebuildAll();
             }).icon(R.drawable.ic_star_off));
@@ -864,7 +934,7 @@ public class MainActivity extends Activity {
     private void moveDock(List<String> dock, int from, int to, AppEntry app) {
         String k = dock.remove(from);
         dock.add(to, k);
-        prefs.setDock(dock);
+        saveDock(dock);
         focusTag = SEC_FAV + app.key;
         rebuildAll();
     }
@@ -872,7 +942,7 @@ public class MainActivity extends Activity {
     // ================================================================ Aggiungi: scegli i preferiti
 
     private void showAddApps() {
-        final List<String> dock = prefs.dock();
+        final List<String> dock = visibleDock();
         final List<String> before = new ArrayList<>(dock);
 
         LinearLayout panel = new LinearLayout(this);
@@ -990,12 +1060,11 @@ public class MainActivity extends Activity {
         d.setOnDismissListener(di -> {
             for (AppEntry a : apps) a.dropIconIfBanner(); // le icone servivano solo a questa finestra
             if (dock.equals(before)) return;              // niente cambiato: niente ricostruzione
-            prefs.setDock(dock);
+            saveDock(dock);
             focusTag = null;
             rebuildAll();
         });
-        d.show();
-        if (first != null) first.requestFocus();
+        if (GlassMenu.showSafe(this, d) && first != null) first.requestFocus();
     }
 
     // ================================================================ cerca
@@ -1083,8 +1152,7 @@ public class MainActivity extends Activity {
             d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                     | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         }
-        d.show();
-        field.requestFocus();
+        if (GlassMenu.showSafe(this, d)) field.requestFocus();
     }
 
     private static String fold(String s) {
@@ -1178,8 +1246,7 @@ public class MainActivity extends Activity {
         addRow(g2, rows, "Sfondo", ShelfView.NAMES[theme], Ui.TEXT_DIM, holder, i -> {
             int next = (theme + 1) % ShelfView.themeCount();
             if (next == ShelfView.THEME_IMAGE && !hasImage) next = (next + 1) % ShelfView.themeCount();
-            prefs.setTheme(next);
-            shelf.setTheme(next);
+            applyTheme(next);
             if (next == ShelfView.THEME_IMAGE) checkWallpaper(); // la carica solo ora
             else releaseWallpaper();
             showOptions(i);
@@ -1239,8 +1306,9 @@ public class MainActivity extends Activity {
                 Math.min(maxH, groups.getMeasuredHeight())));
 
         holder[0] = GlassMenu.frame(this, outer, dp(600), Gravity.CENTER, 0);
-        holder[0].show();
-        rows.get(Math.max(0, Math.min(focusIndex, rows.size() - 1))).requestFocus();
+        if (GlassMenu.showSafe(this, holder[0])) {
+            rows.get(Math.max(0, Math.min(focusIndex, rows.size() - 1))).requestFocus();
+        }
     }
 
     private LinearLayout group(LinearLayout panel) {
@@ -1393,41 +1461,45 @@ public class MainActivity extends Activity {
         final boolean wanted = prefs.theme() == ShelfView.THEME_IMAGE;
         try {
             io.execute(() -> {
-                final boolean imported = importWallpaperFromDownload();
-                final java.io.File f = wallpaperFile();
-                if (!f.isFile()) {
-                    ui.post(() -> {
-                        if (isDestroyed()) return;
-                        releaseWallpaper();
-                        if (prefs.theme() == ShelfView.THEME_IMAGE) {
-                            prefs.setTheme(0);
-                            shelf.setTheme(0);
-                        }
-                    });
-                    return;
+                try {
+                    loadWallpaper(wanted, sw, sh);
+                } catch (RuntimeException ignored) {
+                    // un file illeggibile non deve chiudere FireRun
                 }
-                // Con un altro sfondo scelto l'immagine non si tiene in memoria.
-                if (!imported && !wanted) return;
-                final long stamp = f.lastModified() ^ (f.length() << 20);
-                if (!imported && stamp == loadedWallpaperStamp) return;
-                final Bitmap b = decodeFill(f, sw, sh);
-                ui.post(() -> {
-                    if (isDestroyed()) return;
-                    if (b == null) {
-                        toast("L'immagine di sfondo non è valida (usa un JPG o PNG)");
-                        return;
-                    }
-                    loadedWallpaperStamp = stamp;
-                    shelf.setImage(b);
-                    if (imported) {
-                        prefs.setTheme(ShelfView.THEME_IMAGE);
-                        shelf.setTheme(ShelfView.THEME_IMAGE);
-                        toast("Nuovo sfondo applicato");
-                    }
-                });
             });
         } catch (RuntimeException ignored) {
         }
+    }
+
+    private void loadWallpaper(final boolean wanted, final int sw, final int sh) {
+        final boolean imported = importWallpaperFromDownload();
+        final java.io.File f = wallpaperFile();
+        if (!f.isFile()) {
+            ui.post(() -> {
+                if (isDestroyed()) return;
+                releaseWallpaper();
+                if (prefs.theme() == ShelfView.THEME_IMAGE) applyTheme(0);
+            });
+            return;
+        }
+        // Con un altro sfondo scelto l'immagine non si tiene in memoria.
+        if (!imported && !wanted) return;
+        final long stamp = f.lastModified() ^ (f.length() << 20);
+        if (!imported && stamp == loadedWallpaperStamp) return;
+        final Bitmap b = decodeFill(f, sw, sh);
+        ui.post(() -> {
+            if (isDestroyed()) return;
+            if (b == null) {
+                toast("L'immagine di sfondo non è valida (usa un JPG o PNG)");
+                return;
+            }
+            loadedWallpaperStamp = stamp;
+            shelf.setImage(b);
+            if (imported) {
+                applyTheme(ShelfView.THEME_IMAGE);
+                toast("Nuovo sfondo applicato");
+            }
+        });
     }
 
     /**
@@ -1468,8 +1540,17 @@ public class MainActivity extends Activity {
         //noinspection ResultOfMethodCallIgnored
         wallpaperFile().delete();
         releaseWallpaper();
-        prefs.setTheme(0);
-        shelf.setTheme(0);
+        applyTheme(0);
+    }
+
+    /**
+     * Cambia sfondo. Tornando a «Colore dell'app» il Top Shelf restava del colore del tema
+     * precedente finché non si spostava la selezione: ora riprende subito quello dell'app.
+     */
+    private void applyTheme(int t) {
+        prefs.setTheme(t);
+        shelf.setTheme(t);
+        if (heroApp != null) shelf.setAppColor(appColor(heroApp));
     }
 
     // ================================================================ aggiornamenti

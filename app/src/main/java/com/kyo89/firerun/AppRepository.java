@@ -66,7 +66,13 @@ final class AppRepository {
                 continue;
             }
 
-            CharSequence labelCs = ri.loadLabel(pm);
+            // Un'app con risorse rovinate lanciava un'eccezione qui, sul thread di lettura:
+            // su Android un'eccezione non gestita in un thread chiude tutto FireRun, a ogni avvio.
+            CharSequence labelCs = null;
+            try {
+                labelCs = ri.loadLabel(pm);
+            } catch (RuntimeException ignored) {
+            }
             String label = labelCs != null ? labelCs.toString().trim() : ai.packageName;
             if (label.isEmpty()) label = ai.packageName;
 
@@ -84,7 +90,13 @@ final class AppRepository {
             // Si disegna una copia, così i limiti del drawable originale restano intatti.
             Drawable src = banner != null ? banner : icon;
             Drawable.ConstantState cs = src != null ? src.getConstantState() : null;
-            if (cs != null) e.setColor(Ui.averageColor(cs.newDrawable(), Ui.hue(ai.packageName)));
+            if (cs != null) {
+                try {
+                    e.setColor(Ui.averageColor(cs.newDrawable(), Ui.hue(ai.packageName)));
+                } catch (RuntimeException ignored) {
+                    // si calcolerà al primo focus, come prima
+                }
+            }
             out.put(ai.packageName, e);
         }
     }
